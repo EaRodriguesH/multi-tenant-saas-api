@@ -85,4 +85,10 @@ public class UserEntity extends TenantScopedEntity {
     public void deactivate() {
         this.active = false;
     }
+
+    public void anonymize(String redactedEmail, String unusablePasswordHash) {
+        this.email = redactedEmail;
+        this.passwordHash = unusablePasswordHash;
+        this.active = false;
+    }
 }

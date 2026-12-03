@@ -10,6 +10,7 @@ import com.earhickenbick.saas.api.dto.ProjectDtos.ProjectResponse;
 import com.earhickenbick.saas.api.dto.TenantAdminDtos.AcceptInvitationRequest;
 import com.earhickenbick.saas.api.dto.TenantAdminDtos.CreateInvitationRequest;
 import com.earhickenbick.saas.api.dto.TenantAdminDtos.InvitationCreatedResponse;
+import com.earhickenbick.saas.core.plan.KeyedRateLimiter;
 import com.earhickenbick.saas.core.plan.TenantRateLimiter;
 import com.earhickenbick.saas.core.security.TenantRole;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -38,9 +39,13 @@ public abstract class AbstractSaasIntegrationTest {
     @Autowired
     protected TenantRateLimiter tenantRateLimiter;
 
+    @Autowired
+    protected KeyedRateLimiter publicAuthRateLimiter;
+
     @BeforeEach
     void resetRateLimiter() {
         tenantRateLimiter.clearAll();
+        publicAuthRateLimiter.clearAll();
     }
 
     protected String uniqueSlug(String prefix) {

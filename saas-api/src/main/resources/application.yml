@@ -50,3 +50,5 @@ saas:
   rate-limit:
     window-seconds: ${RATE_LIMIT_WINDOW_SECONDS:60}
     max-tracked-tenants: ${RATE_LIMIT_MAX_TENANTS:10000}
+    public-auth-per-minute: ${PUBLIC_AUTH_RATE_LIMIT_PER_MIN:20}
+    login-account-per-minute: ${LOGIN_ACCOUNT_RATE_LIMIT_PER_MIN:10}

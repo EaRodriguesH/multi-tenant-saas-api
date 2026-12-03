@@ -44,6 +44,11 @@ public class MembershipController {
         return service.updateMemberRole(memberId, body);
     }
 
+    @PostMapping("/members/{memberId}/anonymize")
+    public MemberResponse anonymizeMember(@PathVariable UUID memberId) {
+        return service.anonymizeMember(memberId);
+    }
+
     @PostMapping("/invitations")
     @ResponseStatus(HttpStatus.CREATED)
     public InvitationCreatedResponse createInvitation(@Valid @RequestBody CreateInvitationRequest body) {

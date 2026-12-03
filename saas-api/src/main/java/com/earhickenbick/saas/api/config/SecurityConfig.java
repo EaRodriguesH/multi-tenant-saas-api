@@ -1,7 +1,8 @@
 package com.earhickenbick.saas.api.config;
 
-import com.earhickenbick.saas.core.security.JwtTokenService;
+import com.earhickenbick.saas.core.plan.KeyedRateLimiter;
 import com.earhickenbick.saas.core.plan.TenantRateLimiter;
+import com.earhickenbick.saas.core.security.JwtTokenService;
 import com.earhickenbick.saas.persistence.repository.TenantRepository;
 import com.earhickenbick.saas.persistence.repository.UserRepository;
 import org.springframework.context.annotation.Bean;
@@ -23,8 +24,15 @@ public class SecurityConfig {
             UserRepository userRepository,
             TenantRepository tenantRepository,
             TenantRateLimiter rateLimiter,
+            KeyedRateLimiter publicAuthRateLimiter,
+            SaasProperties properties,
             ProblemDetailWriter problemDetailWriter
     ) throws Exception {
+        PublicEndpointRateLimitFilter publicRateLimitFilter = new PublicEndpointRateLimitFilter(
+                publicAuthRateLimiter,
+                properties.getRateLimit().getPublicAuthPerMinute(),
+                problemDetailWriter
+        );
         JwtTenantAuthFilter jwtFilter = new JwtTenantAuthFilter(jwtTokenService, userRepository, problemDetailWriter);
         TenantRateLimitFilter rateLimitFilter = new TenantRateLimitFilter(rateLimiter, tenantRepository, problemDetailWriter);
 
@@ -50,7 +58,8 @@ public class SecurityConfig {
                         .accessDeniedHandler((req, res, ex) ->
                                 problemDetailWriter.write(req, res, HttpStatus.FORBIDDEN, "Forbidden", "Insufficient permissions", "FORBIDDEN"))
                 )
-                .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(publicRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(jwtFilter, PublicEndpointRateLimitFilter.class)
                 .addFilterAfter(rateLimitFilter, JwtTenantAuthFilter.class)
                 .build();
     }

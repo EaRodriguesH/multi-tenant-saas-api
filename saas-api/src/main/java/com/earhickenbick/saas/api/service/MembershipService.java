@@ -79,7 +79,7 @@ public class MembershipService {
             throw new ForbiddenOperationException("Role " + principal.role() + " cannot invite user with role " + request.role());
         }
 
-        TenantEntity tenant = tenantRepository.findById(principal.tenantId())
+        TenantEntity tenant = tenantRepository.findByIdForUpdate(principal.tenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
 
         long activeMembers = userRepository.countByTenantIdAndActiveTrue(principal.tenantId());
@@ -244,6 +244,40 @@ public class MembershipService {
                 "USER",
                 saved.getId().toString(),
                 Map.of("targetEmail", saved.getEmail(), "previousRole", previousRole.name(), "newRole", saved.getRole().name())
+        );
+        return toMemberResponse(saved);
+    }
+
+    @Transactional
+    public MemberResponse anonymizeMember(UUID targetUserId) {
+        TenantPrincipal principal = TenantContext.requirePrincipal();
+        if (!principal.hasPermission(TenantPermission.MEMBER_MANAGE)) {
+            throw new ForbiddenOperationException("Only OWNER can anonymize members (LGPD)");
+        }
+
+        UserEntity target = userRepository.findByIdAndTenantId(targetUserId, principal.tenantId())
+                .orElseThrow(() -> new ResourceNotFoundException("Member not found: " + targetUserId));
+
+        if (target.getRole() == TenantRole.OWNER && target.isActive()) {
+            long ownerCount = userRepository.countByTenantIdAndRoleAndActiveTrue(principal.tenantId(), TenantRole.OWNER);
+            if (ownerCount <= 1) {
+                throw new OptimisticConflictException("Cannot anonymize the last active OWNER of the tenant");
+            }
+        }
+
+        String redactedEmail = "anon-" + target.getId() + "@redacted.local";
+        String unusableHash = passwordPolicy.hashPassword(PasswordPolicy.generateOpaqueToken());
+        target.anonymize(redactedEmail, unusableHash);
+        UserEntity saved = userRepository.saveAndFlush(target);
+
+        auditService.record(
+                principal.tenantId(),
+                principal.userId(),
+                principal.email(),
+                "MEMBER_ANONYMIZED",
+                "USER",
+                saved.getId().toString(),
+                Map.of("scope", "LGPD_MEMBER_ERASURE", "redactedEmail", redactedEmail)
         );
         return toMemberResponse(saved);
     }

@@ -1,5 +1,6 @@
 package com.earhickenbick.saas.api.config;
 
+import com.earhickenbick.saas.core.plan.KeyedRateLimiter;
 import com.earhickenbick.saas.core.plan.TenantRateLimiter;
 import com.earhickenbick.saas.core.security.JwtTokenService;
 import com.earhickenbick.saas.core.security.PasswordPolicy;
@@ -50,6 +51,15 @@ public class CoreBeansConfig {
     @Bean
     public TenantRateLimiter tenantRateLimiter(SaasProperties properties, Clock clock) {
         return new TenantRateLimiter(
+                clock,
+                Duration.ofSeconds(properties.getRateLimit().getWindowSeconds()),
+                properties.getRateLimit().getMaxTrackedTenants()
+        );
+    }
+
+    @Bean
+    public KeyedRateLimiter publicAuthRateLimiter(SaasProperties properties, Clock clock) {
+        return new KeyedRateLimiter(
                 clock,
                 Duration.ofSeconds(properties.getRateLimit().getWindowSeconds()),
                 properties.getRateLimit().getMaxTrackedTenants()

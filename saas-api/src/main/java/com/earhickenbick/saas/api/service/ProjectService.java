@@ -55,7 +55,7 @@ public class ProjectService {
     @Transactional
     public ProjectResponse createProject(CreateProjectRequest request) {
         TenantPrincipal principal = requirePermission(TenantPermission.PROJECT_WRITE);
-        TenantEntity tenant = tenantRepository.findById(principal.tenantId())
+        TenantEntity tenant = tenantRepository.findByIdForUpdate(principal.tenantId())
                 .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
 
         long currentCount = projectRepository.countByTenantIdAndDeletedAtIsNull(principal.tenantId());

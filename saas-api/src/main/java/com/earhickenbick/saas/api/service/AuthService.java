@@ -1,11 +1,15 @@
 package com.earhickenbick.saas.api.service;
 
+import com.earhickenbick.saas.api.config.SaasProperties;
 import com.earhickenbick.saas.api.dto.AuthDtos.AuthResponse;
 import com.earhickenbick.saas.api.dto.AuthDtos.LoginRequest;
 import com.earhickenbick.saas.api.dto.AuthDtos.RegisterTenantRequest;
 import com.earhickenbick.saas.core.exception.SaasExceptions.DuplicateResourceException;
 import com.earhickenbick.saas.core.exception.SaasExceptions.InvalidCredentialsException;
+import com.earhickenbick.saas.core.exception.SaasExceptions.RateLimitExceededException;
+import com.earhickenbick.saas.core.plan.KeyedRateLimiter;
 import com.earhickenbick.saas.core.plan.PlanTier;
+import com.earhickenbick.saas.core.plan.TenantRateLimiter;
 import com.earhickenbick.saas.core.security.JwtTokenService;
 import com.earhickenbick.saas.core.security.PasswordPolicy;
 import com.earhickenbick.saas.core.security.TenantPrincipal;
@@ -30,6 +34,8 @@ public class AuthService {
     private final PasswordPolicy passwordPolicy;
     private final JwtTokenService jwtTokenService;
     private final AuditService auditService;
+    private final KeyedRateLimiter publicAuthRateLimiter;
+    private final SaasProperties properties;
     private final Clock clock;
 
     public AuthService(
@@ -38,6 +44,8 @@ public class AuthService {
             PasswordPolicy passwordPolicy,
             JwtTokenService jwtTokenService,
             AuditService auditService,
+            KeyedRateLimiter publicAuthRateLimiter,
+            SaasProperties properties,
             Clock clock
     ) {
         this.tenantRepository = tenantRepository;
@@ -45,6 +53,8 @@ public class AuthService {
         this.passwordPolicy = passwordPolicy;
         this.jwtTokenService = jwtTokenService;
         this.auditService = auditService;
+        this.publicAuthRateLimiter = publicAuthRateLimiter;
+        this.properties = properties;
         this.clock = clock;
     }
 
@@ -86,6 +96,18 @@ public class AuthService {
     public AuthResponse login(LoginRequest request) {
         String slug = request.tenantSlug().trim().toLowerCase(Locale.ROOT);
         String email = request.email().trim().toLowerCase(Locale.ROOT);
+
+        String accountKey = "login:" + slug + ":" + email;
+        TenantRateLimiter.Decision decision = publicAuthRateLimiter.tryConsume(
+                accountKey,
+                properties.getRateLimit().getLoginAccountPerMinute()
+        );
+        if (!decision.allowed()) {
+            throw new RateLimitExceededException(
+                    "Too many login attempts for this account",
+                    decision.retryAfterSeconds()
+            );
+        }
 
         TenantEntity tenant = tenantRepository.findBySlug(slug).orElse(null);
         if (tenant == null) {

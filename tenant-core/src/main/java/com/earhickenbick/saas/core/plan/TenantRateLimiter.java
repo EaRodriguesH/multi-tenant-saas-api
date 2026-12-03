@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,13 +46,14 @@ public final class TenantRateLimiter {
             if (windows.size() >= maxTrackedTenants) {
                 evictExpired(nowMillis, windowMillis);
                 if (windows.size() >= maxTrackedTenants) {
-                    return new Decision(false, 0, Math.max(1L, window.toSeconds()));
+                    evictLeastRecentlyUsed();
                 }
             }
-            state = windows.computeIfAbsent(tenantId, id -> new TenantWindow());
+            state = windows.computeIfAbsent(tenantId, id -> new TenantWindow(nowMillis));
         }
 
         synchronized (state) {
+            state.lastAccessMillis = nowMillis;
             long cutoff = nowMillis - windowMillis;
             while (!state.timestamps.isEmpty() && state.timestamps.peekFirst() <= cutoff) {
                 state.timestamps.pollFirst();
@@ -68,6 +70,10 @@ public final class TenantRateLimiter {
         }
     }
 
+    public int trackedTenantCount() {
+        return windows.size();
+    }
+
     public void reset(UUID tenantId) {
         windows.remove(tenantId);
     }
@@ -78,7 +84,7 @@ public final class TenantRateLimiter {
 
     private void evictExpired(long nowMillis, long windowMillis) {
         long cutoff = nowMillis - windowMillis;
-        for (var entry : windows.entrySet()) {
+        for (Map.Entry<UUID, TenantWindow> entry : windows.entrySet()) {
             TenantWindow state = entry.getValue();
             synchronized (state) {
                 while (!state.timestamps.isEmpty() && state.timestamps.peekFirst() <= cutoff) {
@@ -91,10 +97,33 @@ public final class TenantRateLimiter {
         }
     }
 
+    private void evictLeastRecentlyUsed() {
+        UUID oldestKey = null;
+        TenantWindow oldestWindow = null;
+        long oldestAccess = Long.MAX_VALUE;
+        for (Map.Entry<UUID, TenantWindow> entry : windows.entrySet()) {
+            TenantWindow candidate = entry.getValue();
+            long accessed = candidate.lastAccessMillis;
+            if (accessed < oldestAccess) {
+                oldestAccess = accessed;
+                oldestKey = entry.getKey();
+                oldestWindow = candidate;
+            }
+        }
+        if (oldestKey != null) {
+            windows.remove(oldestKey, oldestWindow);
+        }
+    }
+
     public record Decision(boolean allowed, int remaining, long retryAfterSeconds) {
     }
 
     private static final class TenantWindow {
         final Deque<Long> timestamps = new ArrayDeque<>();
+        volatile long lastAccessMillis;
+
+        TenantWindow(long nowMillis) {
+            this.lastAccessMillis = nowMillis;
+        }
     }
 }

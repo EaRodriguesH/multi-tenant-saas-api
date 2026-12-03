@@ -121,6 +121,12 @@ public class SaasProperties {
         @Min(1)
         @Max(1_000_000)
         private int maxTrackedTenants = 10_000;
+        @Min(1)
+        @Max(10_000)
+        private int publicAuthPerMinute = 20;
+        @Min(1)
+        @Max(10_000)
+        private int loginAccountPerMinute = 10;
 
         public long getWindowSeconds() {
             return windowSeconds;
@@ -136,6 +142,22 @@ public class SaasProperties {
 
         public void setMaxTrackedTenants(int maxTrackedTenants) {
             this.maxTrackedTenants = maxTrackedTenants;
+        }
+
+        public int getPublicAuthPerMinute() {
+            return publicAuthPerMinute;
+        }
+
+        public void setPublicAuthPerMinute(int publicAuthPerMinute) {
+            this.publicAuthPerMinute = publicAuthPerMinute;
+        }
+
+        public int getLoginAccountPerMinute() {
+            return loginAccountPerMinute;
+        }
+
+        public void setLoginAccountPerMinute(int loginAccountPerMinute) {
+            this.loginAccountPerMinute = loginAccountPerMinute;
         }
     }
 }

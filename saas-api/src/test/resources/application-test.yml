@@ -12,3 +12,5 @@ saas:
   rate-limit:
     window-seconds: 60
     max-tracked-tenants: 1000
+    public-auth-per-minute: 20
+    login-account-per-minute: 10

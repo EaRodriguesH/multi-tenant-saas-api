@@ -2,7 +2,7 @@
 
 > **Português (BR)** | **[English version below](#english-version)**
 
-API SaaS multi-tenant em Java 17 + Spring Boot 3.5 multi-módulo para demonstrar **isolamento rigoroso de dados por tenant** (Hibernate Filter + AOP + Specifications + validação de `X-Tenant-Id`), **autenticação JWT HMAC-SHA256 com RBAC hierárquico** (`OWNER`, `ADMIN`, `MEMBER`), **cotas e rate limiting por plano** (`FREE`, `PRO`, `ENTERPRISE`), **auditoria imutável** e **exportação de dados LGPD**, com **48 testes 100% offline** (H2 em modo PostgreSQL + Flyway).
+API SaaS multi-tenant em Java 17 + Spring Boot 3.5 multi-módulo para demonstrar **isolamento rigoroso de dados por tenant** (Hibernate Filter + AOP + Specifications + validação de `X-Tenant-Id`), **autenticação JWT HMAC-SHA256 com RBAC hierárquico** (`OWNER`, `ADMIN`, `MEMBER`), **cotas com trava pessimista e rate limiting por plano/IP/conta** (`FREE`, `PRO`, `ENTERPRISE`), **auditoria imutável** e **exportação + anonimização LGPD**, com **51 testes 100% offline** (H2 em modo PostgreSQL + Flyway).
 
 ## Arquitetura
 
@@ -30,10 +30,10 @@ flowchart LR
 - **Defesa em profundidade contra vazamento cross-tenant (IDOR):** além do `TenantFilterAspect` habilitar o filtro Hibernate `tenantFilter` em toda transação quando há `TenantContext`, todas as queries de leitura, atualização, exclusão e listagem aplicam `tenantId` explicitamente (via métodos `findByIdAndTenantId*` e `TenantSpecifications`). Um recurso de outro tenant responde `404 Not Found` (sem confirmar existência).
 - **Cabeçalho `X-Tenant-Id` opcional:** se enviado, deve coincidir com o `tenantId` do JWT; caso contrário, retorna `403 Forbidden` (`TENANT_MISMATCH`).
 - **Verificação viva no banco por requisição:** `JwtTenantAuthFilter` recarrega o usuário ativo no banco, garantindo que desativação ou rebaixamento de papel (`ADMIN -> MEMBER`) tenham efeito imediato mesmo com JWT ainda dentro do TTL.
-- **RBAC hierárquico sem escalonamento de privilégio:** `ADMIN` pode convidar/gerenciar apenas `MEMBER` (nunca `OWNER`), e o sistema impede rebaixar o último `OWNER` ativo (`409 Conflict`).
-- **Cotas de plano e Rate Limiting isolado:** `FREE` (3 projetos, 3 membros incluindo convites pendentes, 60 req/min), `PRO` (25 / 20 / 300), `ENTERPRISE` (500 / 200 / 1200). Estouro de cota retorna `422 Unprocessable Entity`; estouro de taxa retorna `429 Too Many Requests` com `Retry-After` sem afetar outros tenants.
-- **Concorrência otimista + Soft Delete:** `ProjectEntity` usa `@Version` com headers `ETag` e `If-Match` (`409 Conflict` em versão obsoleta) e `active_code_key` para permitir reuso do `code` após soft delete.
-- **Auditoria imutável e Exportação LGPD:** toda operação sensível grava `AuditLogEntity` (`updatable = false`); `POST /api/v1/tenant/export` (exclusivo de `OWNER`) exporta membros, projetos, convites e logs do próprio tenant e registra `TENANT_DATA_EXPORTED`.
+- **RBAC hierárquico sem escalonamento de privilégio:** `ADMIN` pode convidar apenas `MEMBER` (nunca `OWNER`), alteração de papel e anonimização são exclusivas de `OWNER`, e o sistema impede rebaixar ou anonimizar o último `OWNER` ativo (`409 Conflict`).
+- **Cotas com lock pessimista e Rate Limiting em duas camadas:** `FREE` (3 projetos, 3 membros incluindo convites pendentes, 60 req/min), `PRO` (25 / 20 / 300), `ENTERPRISE` (500 / 200 / 1200). Criação de projetos e convites adquire `PESSIMISTIC_WRITE` na linha do tenant para eliminar corridas na cota (`422 Unprocessable Entity`). O rate limiter por tenant usa evição LRU quando o teto de memória é atingido (evitando negação por registro em massa), e os endpoints públicos (`/auth/login`, `/auth/register-tenant`, `/invitations/accept`) possuem limite próprio por IP (20 req/min) e por conta `slug+email` no login (10 req/min), retornando `429 Too Many Requests` com `Retry-After`.
+- **Concorrência otimista + Soft Delete:** `ProjectEntity` usa `@Version` com headers `ETag` e `If-Match` opcional (`409 Conflict` quando `If-Match` ou `expectedVersion` está desatualizado) e `active_code_key` para permitir reuso do `code` após soft delete.
+- **Auditoria imutável e LGPD (exportação + anonimização):** toda operação sensível grava `AuditLogEntity` (`updatable = false`); `POST /api/v1/tenant/export` (exclusivo de `OWNER`) exporta membros, projetos, convites e logs do próprio tenant; `POST /api/v1/members/{id}/anonymize` (exclusivo de `OWNER`) desativa o membro, substitui o e-mail por `anon-<id>@redacted.local` e invalida o token imediatamente.
 
 ## ADRs curtos
 
@@ -53,6 +53,7 @@ flowchart LR
 | `GET/PUT/DELETE` | `/api/v1/projects/{id}` | `MEMBER+` (`DELETE`: `ADMIN+`) | Detalha com `ETag`, atualiza com `If-Match`, soft-delete |
 | `GET` | `/api/v1/members` | `MEMBER+` | Lista membros do tenant |
 | `PATCH` | `/api/v1/members/{id}/role` | `OWNER` | Altera papel do membro (protege último `OWNER`) |
+| `POST` | `/api/v1/members/{id}/anonymize` | `OWNER` | Anonimiza e desativa membro (LGPD; protege último `OWNER`) |
 | `POST/GET` | `/api/v1/invitations` | `ADMIN+` | Convida membro (respeitando cota e hierarquia) e lista convites |
 | `GET/PUT` | `/api/v1/tenant/plan` | `GET`: `MEMBER+`, `PUT`: `OWNER` | Consulta uso vs cota e altera plano (`FREE`/`PRO`/`ENTERPRISE`) |
 | `GET` | `/api/v1/tenant/audit-logs` | `ADMIN+` | Lista trilha de auditoria imutável (filtro por `action`) |
@@ -70,7 +71,7 @@ Requer JDK 17+ (testado com JDK 21 e `--release 17`):
 ./mvnw clean verify
 ```
 
-Total: **48 testes** (`tenant-core`: 11, `tenant-persistence`: 5, `saas-api`: 32), 0 falhas.
+Total: **51 testes** (`tenant-core`: 11, `tenant-persistence`: 5, `saas-api`: 35), 0 falhas.
 
 ## Exemplos em PowerShell 5.1 (executados localmente)
 
@@ -120,7 +121,10 @@ Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/v1/tenant/export"
 
 ## Limitações honestas
 
-- **Rate limiter em memória por instância:** `TenantRateLimiter` mantém janelas deslizantes em memória (`ConcurrentHashMap` com teto `maxTrackedTenants`). Em deploy com múltiplas réplicas, deve ser migrado para Redis.
+- **Escopo da LGPD:** a API cobre exportação JSON completa do tenant (`POST /api/v1/tenant/export`) e anonimização de membro na tabela `users` (`POST /api/v1/members/{id}/anonymize`). A trilha `audit_logs` é estritamente imutável (e-mails históricos em `actor_email`/`details_json` não são reescritos), sem política automática de retenção/expurgo, e a exclusão física de tenant inteiro está fora do escopo.
+- **Controle otimista opcional no `PUT /api/v1/projects/{id}`:** a checagem de versão ocorre quando o cliente envia `If-Match` ou `expectedVersion`; sem ambos, a atualização sobrescreve o estado atual.
+- **Rate limiter em memória por instância:** `TenantRateLimiter` e `KeyedRateLimiter` mantêm janelas deslizantes em memória (`ConcurrentHashMap` com evição LRU). Em deploy com múltiplas réplicas, devem ser migrados para Redis.
+- **Sem revogação/logout explícito de JWT:** o token expira pelo TTL padrão (1 h), mitigado pela consulta ao usuário ativo no banco em cada requisição.
 - **Banco padrão em memória (H2):** o perfil padrão usa H2 em modo PostgreSQL para execução imediata; para persistência real em PostgreSQL, configure `DB_URL`, `DB_USER` e `DB_PASSWORD` (e adicione o driver `org.postgresql:postgresql` em produção).
 - **Envio de e-mail fora de escopo:** `POST /api/v1/invitations` retorna `invitationToken` na resposta para facilitar testes e integração; em produção esse token seria enviado por um serviço de e-mail transacional.
 
@@ -146,10 +150,12 @@ Requires JDK 17+ (verified with JDK 21 targeting `--release 17`):
 ./mvnw clean verify
 ```
 
-Total: **48 tests** (`tenant-core`: 11, `tenant-persistence`: 5, `saas-api`: 32), 0 failures.
+Total: **51 tests** (`tenant-core`: 11, `tenant-persistence`: 5, `saas-api`: 35), 0 failures.
 
 ## Honest Limitations
 
-- **Single-instance in-memory rate limiter:** `TenantRateLimiter` stores sliding windows in memory; multi-replica deployments require Redis.
+- **LGPD scope:** covers full-tenant JSON export (`POST /api/v1/tenant/export`) and member anonymization (`POST /api/v1/members/{id}/anonymize`). Immutable `audit_logs` retain historical emails without automated retention/purging, and full tenant erasure is out of scope.
+- **Optional optimistic check on `PUT /api/v1/projects/{id}`:** enforced when `If-Match` or `expectedVersion` is provided.
+- **Single-instance in-memory rate limiters:** `TenantRateLimiter` and `KeyedRateLimiter` use LRU-bounded in-memory sliding windows; multi-replica deployments require Redis.
 - **Default in-memory H2 database:** runs in PostgreSQL compatibility mode with Flyway; configure `DB_URL`/`DB_USER`/`DB_PASSWORD` for external databases.
 - **Invitation delivery:** `POST /api/v1/invitations` returns the raw opaque token once in the response body (only its SHA-256 hash is persisted); production deployments should dispatch it via email.

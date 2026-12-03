@@ -37,16 +37,21 @@ class TenantRateLimiterTest {
     }
 
     @Test
-    void shouldFailClosedWhenMaxTrackedTenantsReached() {
+    void shouldEvictLeastRecentlyUsedWhenMaxTrackedTenantsReached() {
         MutableClock clock = new MutableClock(Instant.parse("2026-12-03T12:00:00Z"));
         TenantRateLimiter limiter = new TenantRateLimiter(clock, Duration.ofSeconds(60), 2);
+        UUID tenant1 = UUID.randomUUID();
+        UUID tenant2 = UUID.randomUUID();
+        UUID tenant3 = UUID.randomUUID();
 
-        assertThat(limiter.tryConsume(UUID.randomUUID(), 5).allowed()).isTrue();
-        assertThat(limiter.tryConsume(UUID.randomUUID(), 5).allowed()).isTrue();
-        assertThat(limiter.tryConsume(UUID.randomUUID(), 5).allowed()).isFalse();
+        assertThat(limiter.tryConsume(tenant1, 5).allowed()).isTrue();
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(limiter.tryConsume(tenant2, 5).allowed()).isTrue();
+        clock.advance(Duration.ofSeconds(1));
 
-        clock.advance(Duration.ofSeconds(61));
-        assertThat(limiter.tryConsume(UUID.randomUUID(), 5).allowed()).isTrue();
+        // New legitimate tenant must not be denied when map is full; LRU (tenant1) is evicted
+        assertThat(limiter.tryConsume(tenant3, 5).allowed()).isTrue();
+        assertThat(limiter.trackedTenantCount()).isLessThanOrEqualTo(2);
     }
 
     @Test
