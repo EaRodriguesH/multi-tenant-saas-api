@@ -1,0 +1,14 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:saasapitest;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+
+saas:
+  jwt:
+    secret-base64: dGVzdC1zZWNyZXQtbXVsdGktdGVuYW50LXNhYXMtYXBpLTI1Ni1iaXRzLWtleS0wMDAx
+    issuer: multi-tenant-saas-api-test
+    ttl-seconds: 3600
+  security:
+    bcrypt-strength: 4
+  rate-limit:
+    window-seconds: 60
+    max-tracked-tenants: 1000
